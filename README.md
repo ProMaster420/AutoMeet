@@ -1,3 +1,7 @@
+<img width="128" height="128" alt="icon128" src="https://github.com/user-attachments/assets/ca02115b-cc4a-45d3-95aa-178320c970db" />
+
+
+
 # AutoMeet
 
 A small Chrome extension that joins your scheduled Google Meet and Zoom meetings for you, with the camera and microphone off, and can leave at a time you choose.
