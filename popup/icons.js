@@ -17,6 +17,9 @@ const PATHS = {
   alert: '<path d="M12 4l9 16H3L12 4zM12 10v4M12 17v.5"/>',
   check: '<path d="M5 12l5 5 9-10"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  repeat: '<path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
 };
 
 export function icon(name, size = 16) {

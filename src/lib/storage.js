@@ -53,6 +53,7 @@ export async function readSettings() {
     soundOn: stored.soundOn !== false,
     notifyOn: stored.notifyOn !== false,
     startDelaySec: clampDelay(stored.startDelaySec),
+    updateCheck: stored.updateCheck !== false,
   };
 }
 

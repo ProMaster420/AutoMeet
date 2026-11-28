@@ -7,12 +7,15 @@ Everything happens in a compact popup. There is no server, no AutoMeet account, 
 ## Features
 
 - **Auto-join** Google Meet and Zoom at a set date and time.
+- **Repeating meetings:** repeat weekly on the days you choose, with an optional end date. A repeating meeting stays one entry in the popup.
+- **Add Multiple:** paste a list of links, one per line, and import them as Unscheduled entries to set up later.
 - **Camera and microphone off** before joining, checked afterwards. If a device you asked to be off is still on, AutoMeet won't join.
 - **Optional auto-leave.** Leave the time empty and AutoMeet never leaves for you.
 - **Heads-up before joining:** a chime and a notification, then an adjustable wait (0 to 120 seconds) with **Join now** and **Cancel**.
 - **Google account per meeting** for Meet, plus a default account.
 - **Clear statuses:** Scheduled, Preparing, Joining, Waiting for host, In meeting, Leaving, Completed, Failed, Cancelled. Failures say why.
 - **Emergency stop** for everything that's about to join.
+- **Optional update check** against this GitHub repository, and an About screen.
 - Handles waiting rooms, missed alarms, browser restarts, duplicate events and overlapping meetings.
 
 ## Install
@@ -34,6 +37,22 @@ Requires Chrome 116 or newer. After pulling changes, click the refresh icon on A
 4. For Meet, choose a Google account or keep the default.
 5. Save. Edit, cancel or delete from the meeting's card.
 
+### Repeating meetings
+Turn on **Repeat weekly** in the form, pick the days (Monday to Sunday) and, optionally, an end date. Leave the end date empty to repeat indefinitely.
+- AutoMeet joins at the **Join at** time of day on each chosen day. The **Leave at** time repeats too, at the same distance after the join time.
+- If the date you pick isn't a chosen day, the first join is the next chosen day at that time. The form shows the exact first join.
+- It stays a **single entry**. After each occurrence it goes back to Scheduled for the next one, and the card shows how the last run went. **Skip this one** (the cancel button) skips only the next occurrence.
+- Turning **Repeat off** stops the series and keeps the meeting. Its currently scheduled time still runs once; edit or cancel it to stop that too.
+- Missed occurrences (Chrome was closed) follow the normal 10-minute grace rule, then the meeting moves on to the next one.
+- **Emergency stop** skips the occurrences that are about to join; repeating meetings stay set up for later weeks.
+- A meeting **without a join time** is Unscheduled and never runs, even with Repeat on.
+
+### Add Multiple
+**Add multiple** (next to **Add meeting**) takes pasted links, one per line. Platforms are detected automatically, empty lines are ignored, and duplicates (already in your list or repeated in the paste) are not imported. Links that are invalid or unsupported are listed with the reason and are **not** imported. Every imported meeting is **Unscheduled** and inactive until you edit it and add a join time (and optionally a name, a leave time and, for Meet, an account).
+
+### Updates and About
+In Settings, **Check GitHub for updates** (on by default) reads `manifest.json` from this repository's `main` branch about once a day and compares its version with the installed one. If a newer version exists, a banner appears in the popup linking to the repository. **Check now** runs it on demand, and switching the option off stops all automatic checks. An unpacked extension can't update itself: download the new version, replace your folder and reload the extension. This is the only network request AutoMeet makes; nothing about you or your meetings is sent. **About AutoMeet** (bottom of Settings) shows the version, the author and the repository link.
+
 ### Settings
 
 | Setting | What it does |
@@ -42,6 +61,7 @@ Requires Chrome 116 or newer. After pulling changes, click the refresh icon on A
 | Camera / microphone | Both off by default. |
 | Sound and notification | Each can be turned off. **Play test sound** previews the chime. |
 | Wait before opening | 0 to 120 seconds (default 10). |
+| Check GitHub for updates | On by default. About once a day, plus **Check now**. |
 | Emergency stop | Cancels every upcoming join and any join in progress. Meetings you're already in are untouched. |
 
 ## How it works
@@ -55,11 +75,11 @@ Requires Chrome 116 or newer. After pulling changes, click the refresh icon on A
 
 ```
 manifest.json
-src/lib/          constants, platform detection, validation, time, storage
-src/background/   scheduler (alarms), lifecycle (state machine), alerts, service worker
+src/lib/          constants, platform detection, validation, recurrence, batch import, versions, time, storage
+src/background/   scheduler (alarms), lifecycle (state machine), alerts, update check, service worker
 src/content/      shared engine plus Meet, Zoom and Google sign-in adapters
 src/offscreen/    plays the chime (service workers can't play audio)
-popup/            popup UI: list, form and settings views
+popup/            popup UI: list, form, batch, settings and about views
 tests/            node:test suite
 ```
 
@@ -71,7 +91,7 @@ When leaving, it clicks the platform's Leave button (never Zoom's "End Meeting f
 
 ## Permissions
 
-`alarms` (scheduling), `storage` (meetings and settings), `identity` and `identity.email` (suggest the account signed in to Chrome), `notifications` (the heads-up), `offscreen` (the chime). Content scripts run only on `meet.google.com`, `zoom.us`, `zoomgov.com` and `accounts.google.com`.
+`alarms` (scheduling and the daily update check), `storage` (meetings and settings), `identity` and `identity.email` (suggest the account signed in to Chrome), `notifications` (the heads-up), `offscreen` (the chime). Content scripts run only on `meet.google.com`, `zoom.us`, `zoomgov.com` and `accounts.google.com`.
 
 ## Limitations
 
@@ -88,7 +108,7 @@ When leaving, it clicks the platform's Leave button (never Zoom's "End Meeting f
 npm test
 ```
 
-Runs 41 tests on Node 20 or newer: platform detection and URL building, validation, page-text classification for both platforms, manifest integrity, and the full lifecycle against a fake `chrome.*` API. There is no build step; the extension is plain HTML, CSS and JavaScript.
+Runs 63 tests on Node 20 or newer: platform detection and URL building, validation, page-text classification for both platforms, manifest integrity, and the full lifecycle against a fake `chrome.*` API. There is no build step; the extension is plain HTML, CSS and JavaScript.
 
 ### Manual checklist (needs real Chrome and accounts)
 
@@ -97,7 +117,12 @@ Runs 41 tests on Node 20 or newer: platform detection and URL building, validati
 3. Choose an account that isn't signed in: Failed with a sign-in message.
 4. Repeat for Zoom, with a link that includes a passcode and one that doesn't.
 5. Close Chrome through a join time and reopen within 10 minutes (late join), then after 10 minutes ("Missed").
-6. Press **Cancel** during the countdown and confirm no tab opens. Try Emergency stop with two meetings scheduled.
+6. Add a repeating meeting for two days from now, let it run, and confirm it returns to Scheduled for the next chosen day. Import a few links with **Add multiple**, including a bad one, and confirm the bad one is listed and not imported.
+7. Press **Cancel** during the countdown and confirm no tab opens. Try Emergency stop with two meetings scheduled.
+
+## Author
+
+Made by ProMaster420, 2026.
 
 ## License
 

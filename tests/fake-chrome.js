@@ -38,6 +38,7 @@ export function installFakeChrome() {
     runtime: {
       id: 'test',
       getURL: (p) => `chrome-extension://test/${p}`,
+      getManifest: () => ({ version: '1.0.0' }),
       async sendMessage(msg) {
         if (msg && msg.type === 'AM_PLAY_SOUND') fake.state.sounds += 1;
       },
@@ -67,6 +68,9 @@ export function installFakeChrome() {
       },
       async getAll() {
         return [...fake.state.alarms.values()];
+      },
+      async get(name) {
+        return fake.state.alarms.get(name);
       },
       async clear(name) {
         return fake.state.alarms.delete(name);

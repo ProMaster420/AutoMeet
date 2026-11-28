@@ -44,3 +44,15 @@ export function field({ label, input, hint, error, extra }) {
     },
   };
 }
+
+/** A labelled on/off switch. Read the value from the checkbox inside (el.querySelector('input')). */
+export function toggleRow({ label, hint, checked, onChange }) {
+  const input = h('input', { type: 'checkbox', role: 'switch', checked, onChange: () => onChange(input.checked) });
+  return h(
+    'label',
+    { class: 'switch-row' },
+    h('span', { class: 'switch-text' }, h('span', {}, label), hint ? h('span', { class: 'hint' }, hint) : null),
+    input,
+    h('span', { class: 'switch', 'aria-hidden': 'true' }),
+  );
+}

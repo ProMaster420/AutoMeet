@@ -13,6 +13,8 @@ async function send(type, payload = {}) {
 }
 
 export const createMeeting = (input) => send(MSG.CREATE, { input });
+export const createBatch = (text) => send(MSG.CREATE_BATCH, { text });
+export const checkUpdate = () => send(MSG.CHECK_UPDATE);
 export const updateMeeting = (id, input) => send(MSG.UPDATE, { id, input });
 export const deleteMeeting = (id) => send(MSG.DELETE, { id });
 export const cancelMeeting = (id) => send(MSG.CANCEL, { id });

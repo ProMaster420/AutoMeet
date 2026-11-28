@@ -15,10 +15,39 @@ test('accepts a valid meeting; leave is optional and stays null', () => {
   assert.equal(r.value.platform, 'meet');
 });
 
-test('join time is required and must be in the future', () => {
-  assert.ok(v({ joinAt: null }).errors.joinAt);
+test('a one-off join time must be in the future and valid', () => {
   assert.ok(v({ joinAt: NOW - MIN }).errors.joinAt);
   assert.ok(v({ joinAt: NaN }).errors.joinAt);
+});
+
+test('a blank join time saves the meeting as Unscheduled', () => {
+  const r = v({ joinAt: null });
+  assert.equal(r.ok, true);
+  assert.equal(r.value.joinAt, null);
+  assert.ok(v({ joinAt: null, leaveAt: NOW + 60 * MIN }).errors.leaveAt, 'a leave time needs a join time');
+  const rep = v({ joinAt: null, repeat: { on: true, days: [1, 3], until: null } });
+  assert.equal(rep.ok, true);
+  assert.equal(rep.value.joinAt, null, 'repeat without a join time stays unscheduled');
+  assert.equal(rep.value.repeat, true);
+});
+
+test('repeat needs at least one day and a sensible end date', () => {
+  assert.ok(v({ repeat: { on: true, days: [], until: null } }).errors.days);
+  const far = new Date(NOW + 10 * 86400000);
+  const ok = v({ repeat: { on: true, days: [0, 1, 2, 3, 4, 5, 6], until: far.getTime() } });
+  assert.equal(ok.ok, true);
+  assert.ok(v({ repeat: { on: true, days: [1], until: NOW - 86400000 } }).errors.repeatUntil);
+});
+
+test('a repeating meeting starts at the first chosen weekday on or after the picked time', () => {
+  const picked = new Date(2026, 10, 28, 9, 30).getTime(); // Saturday 28 Nov 2026, 09:30 local
+  const now = new Date(2026, 10, 28, 8, 0).getTime();
+  const r = validateMeetingInput({ ...base, joinAt: picked, leaveAt: picked + 45 * MIN, repeat: { on: true, days: [1, 3], until: null } }, { now });
+  assert.equal(r.ok, true);
+  const first = new Date(r.value.joinAt);
+  assert.equal(first.getDay(), 1, 'Monday');
+  assert.equal(first.getHours(), 9);
+  assert.equal(r.value.leaveAt - r.value.joinAt, 45 * MIN, 'the leave time repeats too');
 });
 
 test('leave must be after join', () => {

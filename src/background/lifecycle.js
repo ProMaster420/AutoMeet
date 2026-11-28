@@ -16,7 +16,9 @@ import {
   STATUS,
   TRANSITIONS,
 } from '../lib/constants.js';
-import { buildJoinUrl, resolveAccount } from '../lib/platform.js';
+import { parseBatch } from '../lib/batch.js';
+import { buildJoinUrl, defaultMeetingName, resolveAccount } from '../lib/platform.js';
+import { nextOccurrence } from '../lib/recurrence.js';
 import { readMeetings, readSettings, rememberAccount, transact, withLock } from '../lib/storage.js';
 import { formatTime } from '../lib/time.js';
 import { validateMeetingInput } from '../lib/validation.js';
@@ -50,11 +52,66 @@ function transition(m, to, detail = '') {
   m.statusDetail = detail;
   m.statusSince = now();
   m.updatedAt = now();
-  if (FINAL.has(to)) m.tabId = null;
+  if (FINAL.has(to)) {
+    m.tabId = null;
+    if (m.repeat) rollOver(m);
+  }
   return true;
 }
 
 const fail = (m, detail) => transition(m, STATUS.FAILED, detail);
+
+/**
+ * A repeating meeting never ends up in a final status for good: the outcome is remembered in
+ * lastRun and the SAME entry goes back to Scheduled for its next occurrence. If there is no next
+ * occurrence (the end date has passed) it simply keeps its final status.
+ */
+function rollOver(m) {
+  m.lastRun = { status: m.status, detail: m.statusDetail, at: now() };
+  const next = nextOccurrence(
+    { joinAt: m.joinAt, days: m.repeatDays, until: m.repeatUntil, leaveOffsetMs: m.leaveOffsetMs ?? null },
+    Math.max(now(), m.joinAt ?? 0),
+  );
+  if (!next) return;
+  m.joinAt = next.joinAt;
+  m.leaveAt = next.leaveAt;
+  resetForReschedule(m);
+}
+
+function resetToUnscheduled(m) {
+  resetForReschedule(m);
+  m.status = STATUS.UNSCHEDULED;
+  m.joinAt = null;
+  m.leaveAt = null;
+  m.leaveOffsetMs = null;
+}
+
+function newMeeting(fields) {
+  const t = now();
+  return {
+    id: crypto.randomUUID(),
+    account: '',
+    leaveAt: null,
+    leaveOffsetMs: null,
+    repeat: false,
+    repeatDays: [],
+    repeatUntil: null,
+    lastRun: null,
+    ...fields,
+    statusDetail: '',
+    statusSince: t,
+    tabId: null,
+    runId: null,
+    devices: null,
+    joinedAt: null,
+    attempts: 0,
+    openAt: null,
+    openedAt: null,
+    delayMs: 0,
+    createdAt: t,
+    updatedAt: t,
+  };
+}
 
 function resetForReschedule(m) {
   m.status = STATUS.SCHEDULED;
@@ -114,26 +171,34 @@ export async function createMeeting(input) {
   const result = await transact((list) => {
     const v = validateMeetingInput(input, { now: now(), others: list });
     if (!v.ok) return { ok: false, errors: v.errors };
-    const t = now();
-    const meeting = {
-      id: crypto.randomUUID(),
-      ...v.value,
-      status: STATUS.SCHEDULED,
-      statusDetail: '',
-      statusSince: t,
-      tabId: null,
-      runId: null,
-      devices: null,
-      joinedAt: null,
-      attempts: 0,
-      createdAt: t,
-      updatedAt: t,
-    };
+    const meeting = newMeeting({ ...v.value, status: v.value.joinAt == null ? STATUS.UNSCHEDULED : STATUS.SCHEDULED });
     list.push(meeting);
     return { ok: true, meeting, warnings: v.warnings };
   });
   if (result.ok) await refreshAlarms();
   return result;
+}
+
+/**
+ * "Add Multiple": one Unscheduled, inactive entry per valid link. Links that are invalid,
+ * unsupported or duplicated are not imported and are reported back, never dropped silently.
+ */
+export async function createBatch(text) {
+  return transact((list) => {
+    const { valid, skipped } = parseBatch(text, list);
+    for (const v of valid) {
+      list.push(
+        newMeeting({
+          name: defaultMeetingName(v.platform, v.id),
+          url: v.url,
+          platform: v.platform,
+          urlId: v.id,
+          status: STATUS.UNSCHEDULED,
+        }),
+      );
+    }
+    return { ok: true, created: valid.length, skipped };
+  });
 }
 
 export async function updateMeeting(id, input) {
@@ -147,9 +212,15 @@ export async function updateMeeting(id, input) {
       // Meeting in progress: only the name and the leave time can change.
       m.name = v.value.name;
       m.leaveAt = v.value.leaveAt;
+      m.leaveOffsetMs = v.value.leaveOffsetMs;
+      m.repeat = v.value.repeat;
+      m.repeatDays = v.value.repeatDays;
+      m.repeatUntil = v.value.repeatUntil;
     } else {
       Object.assign(m, v.value);
-      resetForReschedule(m); // editing a finished meeting reschedules it
+      // Editing an unscheduled or finished meeting (re)schedules it; without a join time it stays Unscheduled.
+      if (m.joinAt == null) resetToUnscheduled(m);
+      else resetForReschedule(m);
     }
     m.updatedAt = now();
     return { ok: true, meeting: { ...m }, warnings: v.warnings };
@@ -176,7 +247,7 @@ export async function cancelMeeting(id) {
     if (!m) return null;
     if (m.status !== STATUS.SCHEDULED && !IN_FLIGHT.has(m.status)) return { ok: false };
     const info = { ok: true, tabId: m.tabId, runId: m.runId, inFlight: IN_FLIGHT.has(m.status) };
-    transition(m, STATUS.CANCELLED, 'Cancelled by you');
+    transition(m, STATUS.CANCELLED, m.repeat ? 'Skipped by you' : 'Cancelled by you');
     return info;
   });
   if (!outcome) return { ok: false, error: 'That meeting no longer exists.' };
@@ -199,7 +270,7 @@ export async function emergencyStop() {
       if (m.status === STATUS.SCHEDULED || IN_FLIGHT.has(m.status)) {
         stoppedIds.push(m.id);
         if (IN_FLIGHT.has(m.status)) aborted.push({ tabId: m.tabId, runId: m.runId });
-        transition(m, STATUS.CANCELLED, 'Stopped by emergency stop');
+        transition(m, STATUS.CANCELLED, 'Stopped by emergency stop'); // a repeating meeting moves on to its next occurrence
         count += 1;
       }
     }

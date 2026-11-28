@@ -57,3 +57,21 @@ export function defaultJoinTime(now = Date.now()) {
   const step = 5 * 60 * 1000;
   return Math.ceil((now + step) / step) * step;
 }
+
+/** epoch ms -> value for <input type="date"> (local). */
+export function toDateInput(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** <input type="date"> value -> the END of that local day (so the end date is inclusive). '' -> null. */
+export function fromDateInput(value) {
+  if (!value) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return NaN;
+  return new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59, 999).getTime();
+}
+
+export function formatShortDate(ms) {
+  return new Date(ms).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+}

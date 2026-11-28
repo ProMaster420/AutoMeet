@@ -1,12 +1,13 @@
 // Add / edit meeting form.
 
-import { ACTIVE, FINAL } from '../src/lib/constants.js';
+import { ACTIVE, FINAL, STATUS } from '../src/lib/constants.js';
 import { PLATFORM, PLATFORM_LABEL, parseMeetingUrl } from '../src/lib/platform.js';
+import { WEEKDAYS, nextOccurrence } from '../src/lib/recurrence.js';
 import { readMeetings, readSettings, rememberAccount } from '../src/lib/storage.js';
-import { defaultJoinTime, fromInputValue, toInputValue } from '../src/lib/time.js';
+import { defaultJoinTime, formatDay, formatTime, fromDateInput, fromInputValue, toDateInput, toInputValue } from '../src/lib/time.js';
 import { validateMeetingInput } from '../src/lib/validation.js';
 import { createMeeting, updateMeeting } from './api.js';
-import { backHeader, field } from './components.js';
+import { backHeader, field, toggleRow } from './components.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -16,17 +17,15 @@ export async function createFormView({ meeting = null, onClose }) {
   const [settings, meetings] = await Promise.all([readSettings(), readMeetings()]);
   const inProgress = !!meeting && ACTIVE.has(meeting.status);
   const rescheduling = !!meeting && FINAL.has(meeting.status);
+  const wasUnscheduled = meeting?.status === STATUS.UNSCHEDULED;
   let submitted = false;
   let urlTouched = false;
 
   // -- inputs ---------------------------------------------------------------------------
   const nameInput = h('input', { type: 'text', maxlength: 80, placeholder: 'Weekly sync', value: meeting?.name ?? '', autocomplete: 'off' });
   const urlInput = h('input', { type: 'text', placeholder: 'meet.google.com/abc-defg-hij or zoom.us/j/…', value: meeting?.url ?? '', autocomplete: 'off', spellcheck: false, disabled: inProgress });
-  const joinInput = h('input', {
-    type: 'datetime-local',
-    value: toInputValue(meeting && !rescheduling ? meeting.joinAt : defaultJoinTime()),
-    disabled: inProgress,
-  });
+  const joinValue = !meeting ? toInputValue(defaultJoinTime()) : wasUnscheduled ? '' : rescheduling ? toInputValue(defaultJoinTime()) : toInputValue(meeting.joinAt);
+  const joinInput = h('input', { type: 'datetime-local', value: joinValue, disabled: inProgress });
   const leaveInput = h('input', { type: 'datetime-local', value: meeting?.leaveAt ? toInputValue(meeting.leaveAt) : '' });
 
   // Account picker: default, each known account, or a new one.
@@ -41,8 +40,62 @@ export async function createFormView({ meeting = null, onClose }) {
   );
   accountSelect.value = meeting?.account || '';
 
+  // Repeat
+  const days = new Set(meeting?.repeatDays ?? []);
+  const repeatRow = toggleRow({
+    label: 'Repeat weekly',
+    checked: meeting?.repeat === true,
+    onChange: (on) => {
+      if (on && !days.size) {
+        // Start with the weekday of the chosen join date.
+        const ms = fromInputValue(joinInput.value);
+        days.add(new Date(Number.isFinite(ms) ? ms : Date.now()).getDay());
+        paintDays();
+      }
+      update();
+    },
+  });
+  const repeatInput = repeatRow.querySelector('input');
+  const dayButtons = WEEKDAYS.map((w) =>
+    h('button', {
+      type: 'button',
+      class: 'day',
+      title: w.long,
+      'aria-label': w.long,
+      onClick: () => {
+        if (days.has(w.day)) days.delete(w.day);
+        else days.add(w.day);
+        paintDays();
+        update();
+      },
+    }, w.short),
+  );
+  function paintDays() {
+    WEEKDAYS.forEach((w, i) => dayButtons[i].setAttribute('aria-pressed', String(days.has(w.day))));
+  }
+  paintDays();
+  const daysError = h('p', { class: 'field-error', hidden: true, role: 'alert' });
+  const untilInput = h('input', { type: 'date', value: meeting?.repeatUntil ? toDateInput(meeting.repeatUntil) : '' });
+  const clearUntil = h('button', { class: 'link-btn', type: 'button', onClick: () => { untilInput.value = ''; update(); } }, 'Clear');
+  const untilField = field({
+    label: 'Ends on (optional)',
+    input: untilInput,
+    hint: 'Leave this empty to repeat indefinitely.',
+    extra: h('div', { class: 'inline-action' }, clearUntil),
+  });
+  const firstLine = h('p', { class: 'first-line', hidden: true });
+  const repeatBody = h(
+    'div',
+    { class: 'repeat-body' },
+    h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'On these days'), h('div', { class: 'days', role: 'group', 'aria-label': 'Days of the week' }, dayButtons), daysError),
+    untilField.el,
+    firstLine,
+  );
+  const reveal = h('div', { class: 'reveal' }, h('div', { class: 'reveal-inner' }, repeatBody));
+
   // -- fields ---------------------------------------------------------------------------
   const platformChip = h('p', { class: 'platform-line', hidden: true });
+  const unscheduledNote = h('p', { class: 'hint note-unscheduled', hidden: true }, 'No join time, so this is saved as Unscheduled and stays inactive.');
   const nameField = field({ label: 'Meeting name', input: nameInput });
   const urlField = field({ label: 'Meeting link', input: urlInput, extra: platformChip });
   const joinField = field({ label: 'Join at', input: joinInput });
@@ -53,21 +106,20 @@ export async function createFormView({ meeting = null, onClose }) {
     hint: 'Leave this empty to stay in the meeting until you leave yourself.',
     extra: h('div', { class: 'inline-action' }, clearLeave),
   });
-  const accountExtra = h('div', {}, newAccountInput);
   const accountField = field({
     label: 'Google account',
     input: accountSelect,
     hint: 'Meet opens as this account. It must already be signed in to Chrome.',
-    extra: accountExtra,
+    extra: h('div', {}, newAccountInput),
   });
 
   const warningBox = h('div', { class: 'warnings', hidden: true });
   const formError = h('p', { class: 'field-error form-error', hidden: true, role: 'alert' });
-  const saveBtn = h('button', { class: 'btn primary', type: 'submit' }, meeting ? (rescheduling ? 'Reschedule' : 'Save changes') : 'Save meeting');
+  const saveBtn = h('button', { class: 'btn primary', type: 'submit' }, 'Save meeting');
   const cancelBtn = h('button', { class: 'btn', type: 'button', onClick: onClose }, 'Cancel');
 
   const progressNote = inProgress
-    ? h('p', { class: 'note' }, 'This meeting is in progress. You can rename it or change when it ends.')
+    ? h('p', { class: 'note' }, 'This meeting is in progress. You can rename it, change when it ends, or change how it repeats.')
     : null;
 
   const form = h(
@@ -77,6 +129,8 @@ export async function createFormView({ meeting = null, onClose }) {
     nameField.el,
     urlField.el,
     h('div', { class: 'row' }, joinField.el, leaveField.el),
+    unscheduledNote,
+    h('div', { class: 'repeat' }, repeatRow, reveal),
     accountField.el,
     warningBox,
     formError,
@@ -95,36 +149,60 @@ export async function createFormView({ meeting = null, onClose }) {
       joinAt: fromInputValue(joinInput.value),
       leaveAt: fromInputValue(leaveInput.value),
       account: selectedAccount(),
+      repeat: { on: repeatInput.checked, days: [...days], until: fromDateInput(untilInput.value) },
     };
   }
 
   const platformNow = () => (inProgress ? meeting.platform : (parseMeetingUrl(urlInput.value).platform ?? null));
 
+  function firstRunText(input) {
+    if (inProgress || !input.repeat.on || !Number.isFinite(input.joinAt) || !days.size) return '';
+    const offset = Number.isFinite(input.leaveAt) && input.leaveAt > input.joinAt ? input.leaveAt - input.joinAt : null;
+    const first = nextOccurrence(
+      { joinAt: input.joinAt, days: [...days], until: Number.isFinite(input.repeat.until) ? input.repeat.until : null, leaveOffsetMs: offset },
+      Math.max(Date.now(), input.joinAt - 1),
+    );
+    if (!first) return 'No meeting falls before the end date.';
+    return `First join: ${formatDay(first.joinAt)}, ${formatTime(first.joinAt)}${first.leaveAt ? `. Leaves at ${formatTime(first.leaveAt)}.` : '.'}`;
+  }
+
   function update() {
     const parsed = inProgress ? { ok: true, platform: meeting.platform } : parseMeetingUrl(urlInput.value);
     platformChip.hidden = !parsed.ok;
-    if (parsed.ok) {
-      platformChip.innerHTML = `${icon('check', 14)}<span>${PLATFORM_LABEL[parsed.platform]}</span>`;
-    }
+    if (parsed.ok) platformChip.innerHTML = `${icon('check', 14)}<span>${PLATFORM_LABEL[parsed.platform]}</span>`;
     // Zoom uses your browser's Zoom session; the account picker only applies to Meet.
-    const showAccount = !parsed.ok || parsed.platform === PLATFORM.MEET;
-    accountField.el.hidden = !showAccount;
+    accountField.el.hidden = !(!parsed.ok || parsed.platform === PLATFORM.MEET);
     newAccountInput.hidden = accountSelect.value !== NEW_ACCOUNT;
 
-    const result = validateMeetingInput(collect(), { now: Date.now(), others: meetings, existing: meeting });
+    const input = collect();
+    const blankJoin = !inProgress && !joinInput.value;
+    unscheduledNote.hidden = !blankJoin;
+    saveBtn.textContent = blankJoin ? 'Save as unscheduled' : rescheduling ? 'Reschedule' : meeting ? 'Save changes' : 'Save meeting';
+
+    const on = repeatInput.checked;
+    reveal.classList.toggle('open', on);
+    reveal.inert = !on;
+    const text = on ? firstRunText(input) : '';
+    firstLine.textContent = text;
+    firstLine.hidden = !text;
+
+    const result = validateMeetingInput(input, { now: Date.now(), others: meetings, existing: meeting });
     const errors = result.errors;
     nameField.setError(submitted ? errors.name : '');
     urlField.setError(submitted || (urlTouched && urlInput.value) ? errors.url : '');
     joinField.setError(submitted ? errors.joinAt : '');
     leaveField.setError(submitted || leaveInput.value ? errors.leaveAt : '');
     accountField.setError(submitted ? errors.account : '');
+    daysError.textContent = on && submitted ? errors.days || '' : '';
+    daysError.hidden = !daysError.textContent;
+    untilField.setError(on && (submitted || untilInput.value) ? errors.repeatUntil : '');
 
     warningBox.replaceChildren(...result.warnings.map((w) => h('p', {}, h('span', { html: icon('alert', 14) }), w)));
     warningBox.hidden = !result.warnings.length;
     return result;
   }
 
-  for (const input of [nameInput, urlInput, joinInput, leaveInput, accountSelect, newAccountInput]) {
+  for (const input of [nameInput, urlInput, joinInput, leaveInput, accountSelect, newAccountInput, untilInput]) {
     input.addEventListener('input', update);
     input.addEventListener('change', update);
   }
@@ -150,13 +228,15 @@ export async function createFormView({ meeting = null, onClose }) {
     }
     saveBtn.disabled = false;
     if (reply.errors) {
-      submitted = true;
       const e = reply.errors;
       nameField.setError(e.name);
       urlField.setError(e.url);
       joinField.setError(e.joinAt);
       leaveField.setError(e.leaveAt);
       accountField.setError(e.account);
+      untilField.setError(e.repeatUntil);
+      daysError.textContent = e.days || '';
+      daysError.hidden = !e.days;
     } else {
       formError.textContent = reply.error || 'Couldn’t save the meeting. Try again.';
       formError.hidden = false;

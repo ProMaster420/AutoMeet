@@ -1,5 +1,7 @@
 // Popup entry point: a tiny router between the list, the form and the settings.
 
+import { createAboutView } from './about-view.js';
+import { createBatchView } from './batch-view.js';
 import { createFormView } from './form-view.js';
 import { createListView } from './list-view.js';
 import { createSettingsView } from './settings-view.js';
@@ -60,20 +62,36 @@ function show(view, direction = 'none') {
 }
 
 function showList(direction = 'back') {
-  show(createListView({ onAdd: () => showForm(null), onEdit: (m) => showForm(m), onSettings: showSettings }), direction);
+  show(
+    createListView({
+      onAdd: () => showForm(null),
+      onAddMultiple: showBatch,
+      onEdit: (m) => showForm(m),
+      onSettings: () => showSettings('forward'),
+    }),
+    direction,
+  );
 }
 
 async function showForm(meeting) {
   show(await createFormView({ meeting, onClose: () => showList('back') }), 'forward');
 }
 
-async function showSettings() {
-  show(await createSettingsView({ onClose: () => showList('back') }), 'forward');
+async function showBatch() {
+  show(await createBatchView({ onClose: () => showList('back') }), 'forward');
+}
+
+async function showSettings(direction = 'forward') {
+  show(await createSettingsView({ onClose: () => showList('back'), onAbout: showAbout }), direction);
+}
+
+function showAbout() {
+  show(createAboutView({ onClose: () => showSettings('back') }), 'forward');
 }
 
 // Keep the list live while the popup is open (statuses change in the background).
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.meetings) current?.refresh?.();
+  if (area === 'local' && (changes.meetings || changes.updateInfo)) current?.refresh?.();
 });
 
 showList('none');

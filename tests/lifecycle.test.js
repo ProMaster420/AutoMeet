@@ -286,3 +286,115 @@ test('heads-up: sound and notification can be switched off, and a zero wait open
   assert.equal(fake.state.notifications.size, 0);
   assert.equal(fake.state.tabs.size, 1);
 });
+
+// ---- unscheduled meetings and batch import --------------------------------------------------
+
+test('batch import creates inactive Unscheduled entries and reports what it skipped', async () => {
+  const r = await life.createBatch('https://meet.google.com/abc-defg-hij\n\nhttps://zoom.us/j/81234567890\nhttps://example.com/x\nhttps://meet.google.com/abc-defg-hij');
+  assert.equal(r.created, 2);
+  assert.equal(r.skipped.length, 2);
+  const list = await readMeetings();
+  assert.deepEqual(list.map((m) => m.status), ['unscheduled', 'unscheduled']);
+  assert.deepEqual(list.map((m) => m.platform), ['meet', 'zoom']);
+  assert.equal(fake.state.alarms.size, 0, 'nothing is armed');
+  const again = await life.createBatch('https://meet.google.com/abc-defg-hij');
+  assert.equal(again.created, 0, 'already in the list');
+  assert.equal((await readMeetings()).length, 2);
+});
+
+test('an Unscheduled meeting never joins; adding a join time activates it', async () => {
+  await life.createBatch('https://meet.google.com/abc-defg-hij');
+  const [m] = await readMeetings();
+  await life.reconcile();
+  assert.equal(fake.state.tabs.size, 0);
+  assert.equal((await get(m.id)).status, 'unscheduled');
+
+  // saving again without a join time keeps it unscheduled, even with Repeat on
+  let r = await life.updateMeeting(m.id, { name: 'Weekly', url: m.url, joinAt: null, leaveAt: null, account: '', repeat: { on: true, days: [1], until: null } });
+  assert.equal(r.ok, true);
+  assert.equal((await get(m.id)).status, 'unscheduled');
+  assert.equal(fake.state.alarms.size, 0);
+
+  r = await life.updateMeeting(m.id, { name: 'Weekly', url: m.url, joinAt: Date.now() + H, leaveAt: null, account: '', repeat: { on: false, days: [1], until: null } });
+  assert.equal((await get(m.id)).status, 'scheduled');
+  assert.ok(fake.state.alarms.has(`join:${m.id}`));
+});
+
+// ---- repeating meetings ----------------------------------------------------------------------
+
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+const minute = (ms) => Math.ceil(ms / 60000) * 60000;
+const repeating = (over = {}) => input({ joinAt: minute(Date.now() + H), leaveAt: minute(Date.now() + 2 * H), repeat: { on: true, days: ALL_DAYS, until: null }, ...over });
+
+async function runOccurrence(id) {
+  await patch(id, { joinAt: Date.now() - 1000 });
+  await life.onJoinAlarm(id);
+  const m = await get(id);
+  await life.handleContentStatus({ meetingId: id, runId: m.runId, status: 'in_meeting' }, sender(m.tabId));
+}
+
+test('a repeating meeting stays ONE entry and rolls to its next occurrence after it ends', async () => {
+  const { meeting } = await life.createMeeting(repeating());
+  await runOccurrence(meeting.id);
+  assert.equal((await get(meeting.id)).status, 'in_meeting');
+  await patch(meeting.id, { leaveAt: Date.now() - 1 });
+  await life.onLeaveAlarm(meeting.id);
+
+  const list = await readMeetings();
+  assert.equal(list.length, 1);
+  const m = list[0];
+  assert.equal(m.status, 'scheduled');
+  assert.equal(m.lastRun.status, 'completed');
+  const ahead = m.joinAt - Date.now();
+  assert.ok(ahead > 23 * H && ahead < 25 * H, `next occurrence about a day later, got ${ahead / H} h`);
+  assert.ok(m.leaveAt > m.joinAt, 'the leave time repeats too');
+  assert.ok(fake.state.alarms.has(`join:${m.id}`));
+  assert.ok(fake.state.alarms.has(`leave:${m.id}`));
+  assert.equal(m.tabId, null);
+});
+
+test('a missed occurrence is recorded and the meeting moves on', async () => {
+  const { meeting } = await life.createMeeting(repeating());
+  await patch(meeting.id, { joinAt: Date.now() - 3 * H, leaveAt: null });
+  await life.reconcile();
+  const m = await get(meeting.id);
+  assert.equal(m.status, 'scheduled');
+  assert.equal(m.lastRun.status, 'failed');
+  assert.match(m.lastRun.detail, /Missed/);
+  assert.ok(m.joinAt > Date.now());
+  assert.equal(fake.state.tabs.size, 0);
+});
+
+test('skipping a repeating meeting skips only that occurrence', async () => {
+  const { meeting } = await life.createMeeting(repeating());
+  const before = (await get(meeting.id)).joinAt;
+  await life.cancelMeeting(meeting.id);
+  const m = await get(meeting.id);
+  assert.equal(m.status, 'scheduled');
+  assert.ok(m.joinAt > before);
+  assert.equal(m.lastRun.status, 'cancelled');
+});
+
+test('turning Repeat off stops the series without deleting the meeting', async () => {
+  const { meeting } = await life.createMeeting(repeating());
+  await runOccurrence(meeting.id);
+  const m = await get(meeting.id);
+  const r = await life.updateMeeting(meeting.id, { name: m.name, url: m.url, joinAt: m.joinAt, leaveAt: Date.now() + H, account: '', repeat: { on: false, days: ALL_DAYS, until: null } });
+  assert.equal(r.ok, true);
+  await life.handleTabRemoved(m.tabId);
+  const done = await get(meeting.id);
+  assert.equal(done.status, 'completed');
+  assert.equal((await readMeetings()).length, 1);
+  assert.equal(fake.state.alarms.has(`join:${meeting.id}`), false);
+});
+
+test('the series ends after its end date', async () => {
+  const { meeting } = await life.createMeeting(repeating({ leaveAt: null }));
+  await patch(meeting.id, { repeatUntil: new Date().setHours(23, 59, 59, 999) }); // end of today
+  await runOccurrence(meeting.id);
+  const m = await get(meeting.id);
+  await life.handleTabRemoved(m.tabId);
+  const done = await get(meeting.id);
+  assert.equal(done.status, 'completed', 'no later occurrence exists, so it stays completed');
+  assert.equal(fake.state.alarms.has(`join:${meeting.id}`), false);
+});

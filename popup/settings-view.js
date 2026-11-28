@@ -1,20 +1,16 @@
 // Settings: default Google account, camera/mic preferences, emergency stop.
 
-import { FINAL, IN_FLIGHT, STATUS } from '../src/lib/constants.js';
+import { IN_FLIGHT, REPO_RELEASES_URL, STATUS, UPDATE_INFO_KEY } from '../src/lib/constants.js';
+import { formatDay, formatTime } from '../src/lib/time.js';
 import { readMeetings, readSettings, rememberAccount, writeSettings } from '../src/lib/storage.js';
-import { detectChromeAccount, emergencyStop } from './api.js';
-import { backHeader } from './components.js';
+import { checkUpdate, detectChromeAccount, emergencyStop } from './api.js';
+import { backHeader, toggleRow } from './components.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function toggleRow({ label, hint, checked, onChange }) {
-  const input = h('input', { type: 'checkbox', role: 'switch', checked, onChange: () => onChange(input.checked) });
-  return h('label', { class: 'switch-row' }, h('span', { class: 'switch-text' }, h('span', {}, label), hint ? h('span', { class: 'hint' }, hint) : null), input, h('span', { class: 'switch', 'aria-hidden': 'true' }));
-}
-
-export async function createSettingsView({ onClose }) {
+export async function createSettingsView({ onClose, onAbout }) {
   // Offer the account Chrome itself is signed in with as a starting point.
   const chromeAccount = await detectChromeAccount();
   if (chromeAccount) await rememberAccount(chromeAccount);
@@ -116,6 +112,25 @@ export async function createSettingsView({ onClose }) {
       render();
     });
 
+    // Updates
+    const stored = await chrome.storage.local.get(UPDATE_INFO_KEY);
+    const info = stored[UPDATE_INFO_KEY];
+    const updateText = !info
+      ? 'Not checked yet.'
+      : info.available
+        ? `Version ${info.latest} is available.`
+        : info.error
+          ? `${info.error} Last good result: ${info.latest ? `latest is ${info.latest}` : 'none yet'}.`
+          : `You’re up to date (${info.current}).`;
+    const checked = info ? `Checked ${formatDay(info.checkedAt)}, ${formatTime(info.checkedAt)}.` : '';
+    const checkBtn = h('button', { class: 'btn', type: 'button' }, 'Check now');
+    checkBtn.addEventListener('click', async () => {
+      checkBtn.disabled = true;
+      checkBtn.textContent = 'Checking…';
+      await checkUpdate();
+      render();
+    });
+
     // Heads-up before joining
     const delayLabel = (n) => (n === 0 ? 'No wait' : `${n} s`);
     const value = h('output', { class: 'range-value' }, delayLabel(settings.startDelaySec));
@@ -165,10 +180,28 @@ export async function createSettingsView({ onClose }) {
       h(
         'section',
         { class: 'group' },
+        h('h2', { class: 'group-title' }, 'Updates'),
+        toggleRow({
+          label: 'Check GitHub for updates',
+          hint: 'About once a day. This is the only time AutoMeet goes online; nothing about you or your meetings is sent.',
+          checked: settings.updateCheck,
+          onChange: (v) => save({ updateCheck: v }),
+        }),
+        h('p', { class: `hint${info?.available ? ' update-available' : ''}` }, `${updateText} ${checked}`.trim()),
+        h('div', { class: 'inline-buttons' }, checkBtn, info?.available ? h('a', { class: 'link-btn', href: REPO_RELEASES_URL, target: '_blank', rel: 'noopener' }, 'View on GitHub') : null),
+      ),
+      h(
+        'section',
+        { class: 'group' },
         h('h2', { class: 'group-title' }, 'Emergency stop'),
         h('p', { class: 'hint' }, upcoming ? `${upcoming} ${upcoming === 1 ? 'meeting is' : 'meetings are'} waiting to join.` : 'Nothing is waiting to join.'),
         stop,
         result,
+      ),
+      h(
+        'section',
+        { class: 'group' },
+        h('button', { class: 'row-btn', type: 'button', onClick: onAbout }, h('span', {}, 'About AutoMeet'), h('span', { class: 'row-meta' }, `v${chrome.runtime.getManifest().version}`, h('span', { html: icon('chevron', 14) }))),
       ),
     );
   }

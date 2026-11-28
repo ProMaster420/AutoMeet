@@ -3,7 +3,7 @@
 // Alarms can be dropped when Chrome restarts or the extension updates, so the alarm set is
 // always *derived* from storage and re-created by syncAlarms(). It never holds state of its own.
 
-import { ACTIVE, ALARM_PREFIX, RECONCILE_ALARM, STATUS } from '../lib/constants.js';
+import { ACTIVE, ALARM_PREFIX, RECONCILE_ALARM, STATUS, UPDATE_ALARM } from '../lib/constants.js';
 
 export const joinAlarmName = (id) => `${ALARM_PREFIX.JOIN}${id}`;
 export const leaveAlarmName = (id) => `${ALARM_PREFIX.LEAVE}${id}`;
@@ -12,6 +12,7 @@ export const openAlarmName = (id) => `${ALARM_PREFIX.OPEN}${id}`;
 /** 'join:abc' -> {kind:'join', id:'abc'}; 'reconcile' -> {kind:'reconcile'} */
 export function parseAlarmName(name) {
   if (name === RECONCILE_ALARM) return { kind: 'reconcile' };
+  if (name === UPDATE_ALARM) return { kind: 'update' };
   if (name.startsWith(ALARM_PREFIX.JOIN)) return { kind: 'join', id: name.slice(ALARM_PREFIX.JOIN.length) };
   if (name.startsWith(ALARM_PREFIX.OPEN)) return { kind: 'open', id: name.slice(ALARM_PREFIX.OPEN.length) };
   if (name.startsWith(ALARM_PREFIX.LEAVE)) return { kind: 'leave', id: name.slice(ALARM_PREFIX.LEAVE.length) };
@@ -42,6 +43,7 @@ export async function syncAlarms(meetings, now = Date.now()) {
   const byName = new Map(existing.map((a) => [a.name, a]));
 
   for (const alarm of existing) {
+    if (alarm.name === UPDATE_ALARM) continue; // owned by updates.js
     if (alarm.name === RECONCILE_ALARM) {
       if (!needsReconcile) await chrome.alarms.clear(alarm.name);
     } else if (!wanted.has(alarm.name)) {

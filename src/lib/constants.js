@@ -1,6 +1,7 @@
 // Shared constants. Imported by the service worker and the popup.
 
 export const STATUS = Object.freeze({
+  UNSCHEDULED: 'unscheduled',
   SCHEDULED: 'scheduled',
   PREPARING: 'preparing',
   JOINING: 'joining',
@@ -13,6 +14,7 @@ export const STATUS = Object.freeze({
 });
 
 export const STATUS_LABEL = Object.freeze({
+  unscheduled: 'Unscheduled',
   scheduled: 'Scheduled',
   preparing: 'Preparing',
   joining: 'Joining',
@@ -40,6 +42,7 @@ export const FINAL = new Set([STATUS.COMPLETED, STATUS.FAILED, STATUS.CANCELLED]
 
 /** Legal status transitions. Anything else is ignored, which makes duplicate events harmless. */
 export const TRANSITIONS = Object.freeze({
+  unscheduled: [], // only an edit that adds a join time activates it
   scheduled: ['preparing', 'cancelled', 'failed'],
   preparing: ['joining', 'waiting_for_host', 'in_meeting', 'failed', 'cancelled'],
   joining: ['waiting_for_host', 'in_meeting', 'failed', 'cancelled'],
@@ -70,10 +73,22 @@ export const LIMITS = Object.freeze({
 
 export const ALARM_PREFIX = Object.freeze({ JOIN: 'join:', LEAVE: 'leave:', OPEN: 'open:' });
 export const RECONCILE_ALARM = 'reconcile';
+export const UPDATE_ALARM = 'update-check';
+export const UPDATE_INFO_KEY = 'updateInfo';
+export const UPDATE_DISMISSED_KEY = 'updateDismissed';
+
+export const AUTHOR = 'ProMaster420';
+export const COPYRIGHT_YEAR = 2026;
+export const REPO_URL = 'https://github.com/ProMaster420/AutoMeet';
+export const REPO_RELEASES_URL = `${REPO_URL}/releases`;
+export const REMOTE_MANIFEST_URL = 'https://raw.githubusercontent.com/ProMaster420/AutoMeet/main/manifest.json';
+export const UPDATE_INTERVAL_MIN = 24 * 60;
 
 export const MSG = Object.freeze({
   // popup -> service worker
   CREATE: 'AM_CREATE',
+  CREATE_BATCH: 'AM_CREATE_BATCH',
+  CHECK_UPDATE: 'AM_CHECK_UPDATE',
   UPDATE: 'AM_UPDATE',
   DELETE: 'AM_DELETE',
   CANCEL: 'AM_CANCEL',
@@ -98,6 +113,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   soundOn: true,
   notifyOn: true,
   startDelaySec: 10,
+  updateCheck: true,
 });
 
 export const MAX_START_DELAY_SEC = 120;
