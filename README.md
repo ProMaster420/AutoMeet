@@ -120,10 +120,7 @@ Runs 63 tests on Node 20 or newer: platform detection and URL building, validati
 6. Add a repeating meeting for two days from now, let it run, and confirm it returns to Scheduled for the next chosen day. Import a few links with **Add multiple**, including a bad one, and confirm the bad one is listed and not imported.
 7. Press **Cancel** during the countdown and confirm no tab opens. Try Emergency stop with two meetings scheduled.
 
-## Author
-
-Made by ProMaster420, 2026.
-
 ## License
 
-Add a license before publishing (MIT is a common choice for a project like this).
+Released under the [MIT License](LICENSE). Copyright © 2026 ProMaster420.
+
